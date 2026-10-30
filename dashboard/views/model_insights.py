@@ -48,11 +48,12 @@ def render(active_date: str | None = None) -> None:
             metadata = {}
 
     bundle = prediction_service.load_champion_bundle()
-    champ_name = (bundle or {}).get("model_name", metadata.get("champion_model", "HistGradientBoosting"))
+    champ_name = (bundle or {}).get("model_name", metadata.get("champion_model", "XGBoost"))
     perf = metadata.get("performance", {})
-    train_rows = metadata.get("train_rows", 7005)
-    test_rows = metadata.get("test_rows", 1501)
+    train_rows = metadata.get("train_rows", 7438)
+    test_rows = metadata.get("test_rows", 1594)
     feature_count = len(metadata.get("features", prediction_service.FEATURE_COLUMNS))
+    smear_val = float(metadata.get("smearing_factor", 1.014891))
 
     # ── Top Hero Model Card ───────────────────────────────────────────────────
     st.markdown(
@@ -78,7 +79,7 @@ def render(active_date: str | None = None) -> None:
                 </span>
                 <span style='background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46;
                              padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 700;'>
-                    Inverse: exp(y)
+                    Retransformation: Duan's smearing ({smear_val:.4f})
                 </span>
             </div>
         </div>
@@ -89,16 +90,16 @@ def render(active_date: str | None = None) -> None:
     # ── 2. Headline Holdout Metrics (Real Test Split) ─────────────────────────
     holdout = duckdb_service.get_holdout_evaluation_data()
     eval_df = holdout["df"]
-    r2_val = holdout.get("r2_log", perf.get("r2_log", 0.908))
-    mae_val = holdout.get("mae_usd", perf.get("mae_usd", 4725.0))
-    med_ae = holdout.get("median_ae_usd", perf.get("median_ae_usd", 1387.0))
-    mape_val = holdout.get("mape_pct", perf.get("mape_pct", 14.3))
-    acc_15 = holdout.get("within_15pct", perf.get("within_15pct", 73.2))
-    latency_ms = perf.get("latency_ms", 0.017)
+    r2_val = holdout.get("r2_log", perf.get("test_r2_log", 0.9169))
+    mae_val = holdout.get("mae_usd", perf.get("test_mae_usd", 5251.0))
+    med_ae = holdout.get("median_ae_usd", perf.get("test_median_ae_usd", 1644.65))
+    mape_val = holdout.get("mape_pct", perf.get("test_mape_pct", 14.55))
+    acc_15 = holdout.get("within_15pct", perf.get("test_within_15pct", 72.21))
+    cov_80 = perf.get("test_coverage_80pct", 79.23)
 
     row1_c1, row1_c2, row1_c3 = st.columns(3)
     with row1_c1:
-        st.markdown(config.kpi_card("R² Score (log)", f"{r2_val:.3f}", "Explained holdout variance", accent_color="#2563eb", icon="📈"), unsafe_allow_html=True)
+        st.markdown(config.kpi_card("R² Score (log)", f"{r2_val:.4f}", "Explained holdout variance", accent_color="#2563eb", icon="📈"), unsafe_allow_html=True)
     with row1_c2:
         st.markdown(config.kpi_card("Median Absolute Error", f"${med_ae:,.0f}", "50% error ceiling (USD)", accent_color="#10b981", icon="🎯"), unsafe_allow_html=True)
     with row1_c3:
@@ -106,11 +107,11 @@ def render(active_date: str | None = None) -> None:
 
     row2_c1, row2_c2, row2_c3 = st.columns(3)
     with row2_c1:
-        st.markdown(config.kpi_card("Mean Absolute % Error", f"{mape_val:.1f}%", "Overall holdout percentage error", accent_color="#f59e0b", icon="📊"), unsafe_allow_html=True)
+        st.markdown(config.kpi_card("Mean Absolute % Error", f"{mape_val:.2f}%", "Overall holdout percentage error", accent_color="#f59e0b", icon="📊"), unsafe_allow_html=True)
     with row2_c2:
         st.markdown(config.kpi_card("Commercial Tolerance", f"{acc_15:.1f}%", "Predictions within ±15%", accent_color="#059669", icon="✅"), unsafe_allow_html=True)
     with row2_c3:
-        st.markdown(config.kpi_card("Inference Latency", f"{latency_ms:.2f} ms", "Sub-millisecond query time", accent_color="#6366f1", icon="⚡"), unsafe_allow_html=True)
+        st.markdown(config.kpi_card("80% Conformal Coverage", f"{cov_80:.1f}%", "Empirical coverage (Target: 80%)", accent_color="#6366f1", icon="🛡️"), unsafe_allow_html=True)
 
     st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
 
@@ -118,7 +119,7 @@ def render(active_date: str | None = None) -> None:
     st.markdown(
         config.section_header(
             "MODEL TOURNAMENT LEADERBOARD",
-            "Benchmarking 6 candidate algorithms across cross-validation and out-of-time holdout splits",
+            "Benchmarking 5 competitive candidate architectures across cross-validation and out-of-time holdout splits",
         ),
         unsafe_allow_html=True,
     )
@@ -133,9 +134,27 @@ def render(active_date: str | None = None) -> None:
             tournament_data = None
 
     if tournament_data:
-        tourney_df = pd.DataFrame(tournament_data)
+        if isinstance(tournament_data, dict):
+            if "leaderboard" in tournament_data and isinstance(tournament_data["leaderboard"], list):
+                tourney_df = pd.DataFrame(tournament_data["leaderboard"])
+            else:
+                tourney_df = pd.DataFrame([tournament_data])
+        else:
+            tourney_df = pd.DataFrame(tournament_data)
         cols_to_show = [c for c in tourney_df.columns if c != "Raw Metrics"]
-        st.dataframe(tourney_df[cols_to_show], hide_index=True, use_container_width=True)
+        formatted_df = tourney_df[cols_to_show].copy()
+        for col in formatted_df.select_dtypes(include=["float"]).columns:
+            if "R²" in col or "RMSE (log)" in col:
+                formatted_df[col] = formatted_df[col].apply(lambda x: f"{x:.4f}")
+            elif "$" in col:
+                formatted_df[col] = formatted_df[col].apply(lambda x: f"${x:,.0f}")
+            elif "%" in col:
+                formatted_df[col] = formatted_df[col].apply(lambda x: f"{x:.2f}%")
+            elif "Latency" in col:
+                formatted_df[col] = formatted_df[col].apply(lambda x: f"{x:.4f} ms")
+            elif "Time" in col:
+                formatted_df[col] = formatted_df[col].apply(lambda x: f"{x:.2f} s")
+        st.dataframe(formatted_df, hide_index=True, use_container_width=True)
     else:
         st.info("Tournament benchmark results not found at `models/tournament_results.json`.")
 

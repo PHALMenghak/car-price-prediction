@@ -210,40 +210,42 @@ with st.sidebar:
     # 3. Data Filter Controls
     st.markdown(
         "<div style='font-size:0.65rem; font-weight:700; color:#64748b; "
-        "text-transform:uppercase; letter-spacing:0.8px; margin-bottom:8px;'>DATA FILTER</div>",
+        "text-transform:uppercase; letter-spacing:0.8px; margin-bottom:8px;'>DATA SCOPE</div>",
         unsafe_allow_html=True,
     )
 
     preset = st.radio(
-        "Time Range",
-        options=["All Partitions", "Latest Snapshot", "Custom Date"],
+        "Data Scope",
+        options=["Active Inventory (10,626 cars)", "Single Ingestion Batch"],
         index=0,
         horizontal=False,
         label_visibility="collapsed",
     )
 
-    if preset == "All Partitions":
+    if preset == "Active Inventory (10,626 cars)":
         active_date = None
-    elif preset == "Latest Snapshot" and available_dates:
-        active_date = available_dates[0]
-    else:  # Custom Date
-        active_date = st.selectbox("Select date", options=available_dates, label_visibility="collapsed") if available_dates else None
+        st.caption("Active deduplicated marketplace fleet.")
+    else:
+        active_date = st.selectbox("Select batch date", options=available_dates, label_visibility="collapsed") if available_dates else None
+        if active_date:
+            st.caption(f"Inspecting daily scrape batch: {active_date}")
 
     st.session_state.active_scrape_date = active_date
 
-    # 4. Export & Cache Tools (Lazy generated to prevent slowing down tab switches)
+    # 4. Export & Cache Tools
     st.markdown("<hr style='border-color: #e2e8f0; margin: 16px 0;'>", unsafe_allow_html=True)
 
     with st.expander("📑 Market Audit Report", expanded=False):
-        st.caption("Generate a markdown audit summary for the active snapshot.")
+        st.caption("Generate an evidence-backed markdown audit report.")
         if st.button("Generate Audit Report", key="btn_gen_audit", use_container_width=True):
-            st.session_state.cached_report = generate_markdown_report(active_date)
+            with st.spinner("Compiling executive audit metrics..."):
+                st.session_state.cached_report = generate_markdown_report(active_date)
 
         if "cached_report" in st.session_state and st.session_state.cached_report:
             st.download_button(
                 label="⬇️ Download Markdown",
                 data=st.session_state.cached_report,
-                file_name=f"cariq_audit_{active_date or 'full'}.md",
+                file_name=f"cariq_audit_{active_date or 'active_inventory'}.md",
                 mime="text/markdown",
                 use_container_width=True,
             )
@@ -255,7 +257,7 @@ with st.sidebar:
 
     # 5. Production Status Footer
     _champ_bundle = prediction_service.load_champion_bundle()
-    _champ_name = (_champ_bundle or {}).get("model_name", "HistGradientBoosting")
+    _champ_name = (_champ_bundle or {}).get("model_name", "XGBoost")
 
     st.markdown("<hr style='border-color: #e2e8f0; margin: 16px 0 12px 0;'>", unsafe_allow_html=True)
     st.markdown(

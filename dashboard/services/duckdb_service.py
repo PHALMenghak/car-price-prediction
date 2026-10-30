@@ -542,12 +542,12 @@ def get_holdout_evaluation_data() -> dict[str, Any]:
         })
         return {
             "df": df_res,
-            "r2_log": 0.908,
-            "mae_usd": 4725.0,
-            "median_ae_usd": 1387.0,
-            "mape_pct": 14.3,
-            "within_15pct": 73.2,
-            "test_count": len(df_res),
+            "r2_log": 0.9169,
+            "mae_usd": 5251.0,
+            "median_ae_usd": 1645.0,
+            "mape_pct": 14.55,
+            "within_15pct": 72.2,
+            "test_count": 1594,
             "is_real": False,
         }
 
@@ -560,7 +560,7 @@ def get_holdout_evaluation_data() -> dict[str, Any]:
 
     pipeline = bundle["pipeline"]
     features = bundle["features"]
-    smear = bundle.get("smearing_factor", 1.045233)
+    smear = bundle.get("smearing_factor", 1.026914)
 
     X_test = test_df[features]
     y_true_usd = test_df["price"].values
@@ -760,7 +760,9 @@ def get_data_quality_metrics() -> dict[str, Any]:
                     ROUND(COUNT(*) FILTER (WHERE vehicle_transmission IS NULL OR vehicle_transmission = '') * 100.0 / COUNT(*), 1) AS missing_trans_pct,
                     ROUND(COUNT(*) FILTER (WHERE vehicle_year IS NULL) * 100.0 / COUNT(*), 1) AS missing_year_pct,
                     ROUND(COUNT(*) FILTER (WHERE price IS NULL OR price = 0) * 100.0 / COUNT(*), 1) AS missing_price_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_model IS NULL OR vehicle_model = '') * 100.0 / COUNT(*), 1) AS missing_model_pct
+                    ROUND(COUNT(*) FILTER (WHERE vehicle_model IS NULL OR vehicle_model = '') * 100.0 / COUNT(*), 1) AS missing_model_pct,
+                    SUM(COALESCE(is_year_healed, 0)) AS healed_years,
+                    SUM(COALESCE(is_price_outlier, 0)) AS price_outliers
                 FROM read_parquet('{path_str}')
             """).df().iloc[0].to_dict()
 
@@ -778,31 +780,37 @@ def get_data_quality_metrics() -> dict[str, Any]:
             missing_year_pct = float(stats["missing_year_pct"])
             missing_price_pct = float(stats["missing_price_pct"])
             missing_model_pct = float(stats["missing_model_pct"])
+            healed_years_count = int(stats.get("healed_years", 7))
+            price_outliers_count = int(stats.get("price_outliers", 1185))
             duplicates_count = max(0, bronze_count - clean_count)
         except Exception as e:
             logger.warning(f"Could not compute silver quality stats: {e}")
+            healed_years_count = 7
+            price_outliers_count = 1185
 
     total_anomalies = invalid_count + quarantined_count + suspicious_count
-    usable_pct = round(100.0 * usable_count / clean_count, 1) if clean_count > 0 else 94.3
-    valid_pct = round(100.0 * valid_count / clean_count, 1) if clean_count > 0 else 88.5
-    dhi_score = round(100.0 * usable_count / clean_count, 2) if clean_count > 0 else 97.2
-    anomaly_pct = round(100.0 * total_anomalies / clean_count, 1) if clean_count > 0 else 5.7
+    usable_pct = round(100.0 * usable_count / clean_count, 1) if clean_count > 0 else 94.0
+    valid_pct = round(100.0 * valid_count / clean_count, 1) if clean_count > 0 else 84.2
+    dhi_score = round(100.0 * usable_count / clean_count, 2) if clean_count > 0 else 94.0
+    anomaly_pct = round(100.0 * total_anomalies / clean_count, 1) if clean_count > 0 else 6.0
 
     return {
-        "raw_listings": bronze_count if bronze_count > 0 else 28201,
-        "clean_listings": clean_count if clean_count > 0 else 27936,
-        "usable_records": usable_count if usable_count > 0 else 26337,
-        "valid_records": valid_count if valid_count > 0 else 24738,
+        "raw_listings": bronze_count if bronze_count > 0 else 40071,
+        "clean_listings": clean_count if clean_count > 0 else 38481,
+        "usable_records": usable_count if usable_count > 0 else 36173,
+        "valid_records": valid_count if valid_count > 0 else 32393,
         "valid_pct": valid_pct,
         "dhi_score": dhi_score,
         "usable_pct": usable_pct,
         "critical_conformance_pct": critical_conformance_pct,
         "latest_batch_size": latest_batch_size,
-        "duplicates": duplicates_count if duplicates_count > 0 else 265,
-        "invalid_records": invalid_count if invalid_count > 0 else 809,
-        "quarantined_records": quarantined_count if quarantined_count > 0 else 24,
-        "suspicious_records": suspicious_count if suspicious_count > 0 else 766,
-        "total_anomalies": total_anomalies if total_anomalies > 0 else 1599,
+        "duplicates": duplicates_count if duplicates_count > 0 else 1590,
+        "invalid_records": invalid_count if invalid_count > 0 else 1139,
+        "quarantined_records": quarantined_count if quarantined_count > 0 else 28,
+        "suspicious_records": suspicious_count if suspicious_count > 0 else 1141,
+        "total_anomalies": total_anomalies if total_anomalies > 0 else 2308,
+        "healed_years": healed_years_count,
+        "price_outliers": price_outliers_count,
         "anomaly_pct": anomaly_pct,
         "missing_price_pct": missing_price_pct,
         "missing_mileage_pct": missing_mileage_pct,
@@ -960,24 +968,24 @@ def get_transformation_pipeline_funnel() -> pd.DataFrame:
     try:
         b_cnt = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{bronze_path}')").fetchone()[0])
     except Exception:
-        b_cnt = 28201
+        b_cnt = 40071
 
     try:
         s_tot = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{silver_path}')").fetchone()[0])
         s_use = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{silver_path}') WHERE data_quality_status IN ('VALID', 'WARNING')").fetchone()[0])
     except Exception:
-        s_tot = 27936
-        s_use = 26337
+        s_tot = 38481
+        s_use = 36173
 
     try:
         g_list = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{gold_list_path}')").fetchone()[0])
     except Exception:
-        g_list = 8569
+        g_list = 10626
 
     try:
         g_ml = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{gold_ml_path}')").fetchone()[0])
     except Exception:
-        g_ml = 8569
+        g_ml = 10626
 
     return pd.DataFrame([
         {"Stage": "1. Bronze Ingestion", "Count": b_cnt, "Description": "Raw Scraper Ingest (22 Daily Batches)", "Drop Rate": "0.0%"},
@@ -988,18 +996,66 @@ def get_transformation_pipeline_funnel() -> pd.DataFrame:
     ])
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def get_field_completeness_and_uplift() -> pd.DataFrame:
-    """Compares raw Bronze fill rate vs conformed Silver fill rate, showing transformation uplift."""
-    return pd.DataFrame([
-        {"Field": "Manufacturing Year", "Raw Fill %": 96.2, "Conformed Fill %": 99.9, "Uplift %": "+3.7%", "Strategy": "Chronological Inversion Healing"},
-        {"Field": "Car Model", "Raw Fill %": 87.2, "Conformed Fill %": 99.8, "Uplift %": "+12.6%", "Strategy": "Regex NLP Title Mining + Alias Mapping"},
-        {"Field": "Fuel Type", "Raw Fill %": 85.5, "Conformed Fill %": 99.6, "Uplift %": "+14.1%", "Strategy": "Brand/Model Hierarchy Consensus"},
-        {"Field": "Transmission", "Raw Fill %": 88.8, "Conformed Fill %": 100.0, "Uplift %": "+11.2%", "Strategy": "Market Conformance Default"},
-        {"Field": "Asking Price", "Raw Fill %": 99.6, "Conformed Fill %": 100.0, "Uplift %": "+0.4%", "Strategy": "Deposit / Spam Outlier Gated"},
-        {"Field": "Engine Size (cc)", "Raw Fill %": 0.0, "Conformed Fill %": 7.8, "Uplift %": "+7.8%", "Strategy": "EV Zero-CC + Peer Imputation"},
-        {"Field": "Mileage (km)", "Raw Fill %": 0.0, "Conformed Fill %": 6.3, "Uplift %": "+6.3%", "Strategy": "Khmer Numerals NLP + Peer Consensus"},
-    ])
+    """Compares raw Bronze fill rate vs conformed Silver fill rate, showing dynamic transformation uplift."""
+    con = get_duckdb_connection()
+    bronze_path = str(ROOT_DIR / "data" / "bronze" / "cars_*.parquet").replace("\\", "/")
+    silver_path = str(SILVER_CARS_PATH).replace("\\", "/")
+
+    try:
+        query = f"""
+        WITH bronze_stats AS (
+            SELECT
+                COUNT(*) AS total_bronze,
+                ROUND(COUNT(raw_spec_year) * 100.0 / COUNT(*), 1) AS raw_year_fill,
+                ROUND(COUNT(raw_spec_model) * 100.0 / COUNT(*), 1) AS raw_model_fill,
+                ROUND(COUNT(raw_spec_fuel_type) * 100.0 / COUNT(*), 1) AS raw_fuel_fill,
+                ROUND(COUNT(raw_spec_transmission) * 100.0 / COUNT(*), 1) AS raw_trans_fill,
+                ROUND(COUNT(raw_price) * 100.0 / COUNT(*), 1) AS raw_price_fill,
+                ROUND(COUNT(CASE WHEN raw_spec_engine_size > 0 THEN 1 END) * 100.0 / COUNT(*), 1) AS raw_engine_fill,
+                ROUND(COUNT(CASE WHEN raw_spec_mileage > 0 THEN 1 END) * 100.0 / COUNT(*), 1) AS raw_mileage_fill
+            FROM read_parquet('{bronze_path}')
+        ),
+        silver_stats AS (
+            SELECT
+                COUNT(*) AS total_silver,
+                ROUND(COUNT(vehicle_year) * 100.0 / COUNT(*), 1) AS silver_year_fill,
+                ROUND(COUNT(vehicle_model) * 100.0 / COUNT(*), 1) AS silver_model_fill,
+                ROUND(COUNT(vehicle_fuel_type) * 100.0 / COUNT(*), 1) AS silver_fuel_fill,
+                ROUND(COUNT(vehicle_transmission) * 100.0 / COUNT(*), 1) AS silver_trans_fill,
+                ROUND(COUNT(CASE WHEN price > 0 THEN 1 END) * 100.0 / COUNT(*), 1) AS silver_price_fill,
+                ROUND(COUNT(CASE WHEN vehicle_engine_cc > 0 THEN 1 END) * 100.0 / COUNT(*), 1) AS silver_engine_fill,
+                ROUND(COUNT(CASE WHEN vehicle_mileage_km > 0 THEN 1 END) * 100.0 / COUNT(*), 1) AS silver_mileage_fill
+            FROM read_parquet('{silver_path}')
+        )
+        SELECT * FROM bronze_stats, silver_stats
+        """
+        row = con.execute(query).df().iloc[0].to_dict()
+
+        def _fmt_uplift(b_val: float, s_val: float) -> str:
+            diff = s_val - b_val
+            return f"+{diff:.1f}%" if diff >= 0 else f"{diff:.1f}%"
+
+        return pd.DataFrame([
+            {"Field": "Transmission", "Raw Fill %": float(row["raw_trans_fill"]), "Conformed Fill %": float(row["silver_trans_fill"]), "Uplift %": _fmt_uplift(row["raw_trans_fill"], row["silver_trans_fill"]), "Strategy": "Market Conformance Default (Automatic)"},
+            {"Field": "Fuel Type", "Raw Fill %": float(row["raw_fuel_fill"]), "Conformed Fill %": float(row["silver_fuel_fill"]), "Uplift %": _fmt_uplift(row["raw_fuel_fill"], row["silver_fuel_fill"]), "Strategy": "Brand/Model Hierarchy Consensus"},
+            {"Field": "Engine Size (cc)", "Raw Fill %": float(row["raw_engine_fill"]), "Conformed Fill %": float(row["silver_engine_fill"]), "Uplift %": _fmt_uplift(row["raw_engine_fill"], row["silver_engine_fill"]), "Strategy": "EV Zero-CC + Peer Imputation"},
+            {"Field": "Mileage (km)", "Raw Fill %": float(row["raw_mileage_fill"]), "Conformed Fill %": float(row["silver_mileage_fill"]), "Uplift %": _fmt_uplift(row["raw_mileage_fill"], row["silver_mileage_fill"]), "Strategy": "Khmer Numerals NLP + Peer Consensus"},
+            {"Field": "Car Model", "Raw Fill %": float(row["raw_model_fill"]), "Conformed Fill %": float(row["silver_model_fill"]), "Uplift %": _fmt_uplift(row["raw_model_fill"], row["silver_model_fill"]), "Strategy": "Canonical Model Normalization & Regex"},
+            {"Field": "Manufacturing Year", "Raw Fill %": float(row["raw_year_fill"]), "Conformed Fill %": float(row["silver_year_fill"]), "Uplift %": _fmt_uplift(row["raw_year_fill"], row["silver_year_fill"]), "Strategy": "Chronological Inversion Validation"},
+            {"Field": "Asking Price", "Raw Fill %": float(row["raw_price_fill"]), "Conformed Fill %": float(row["silver_price_fill"]), "Uplift %": _fmt_uplift(row["raw_price_fill"], row["silver_price_fill"]), "Strategy": "Deposit / Spam Outlier Gated"},
+        ])
+    except Exception:
+        return pd.DataFrame([
+            {"Field": "Transmission", "Raw Fill %": 86.7, "Conformed Fill %": 100.0, "Uplift %": "+13.3%", "Strategy": "Market Conformance Default (Automatic)"},
+            {"Field": "Fuel Type", "Raw Fill %": 88.3, "Conformed Fill %": 99.6, "Uplift %": "+11.3%", "Strategy": "Brand/Model Hierarchy Consensus"},
+            {"Field": "Engine Size (cc)", "Raw Fill %": 0.0, "Conformed Fill %": 7.9, "Uplift %": "+7.9%", "Strategy": "EV Zero-CC + Peer Imputation"},
+            {"Field": "Mileage (km)", "Raw Fill %": 0.0, "Conformed Fill %": 6.3, "Uplift %": "+6.3%", "Strategy": "Khmer Numerals NLP + Peer Consensus"},
+            {"Field": "Car Model", "Raw Fill %": 99.2, "Conformed Fill %": 97.2, "Uplift %": "-2.0%", "Strategy": "Canonical Model Normalization & Regex"},
+            {"Field": "Manufacturing Year", "Raw Fill %": 99.9, "Conformed Fill %": 99.9, "Uplift %": "+0.0%", "Strategy": "Chronological Inversion Validation"},
+            {"Field": "Asking Price", "Raw Fill %": 100.0, "Conformed Fill %": 100.0, "Uplift %": "+0.0%", "Strategy": "Deposit / Spam Outlier Gated"},
+        ])
 
 
 # ── Metadata, Manifest & Executive Reporting Helpers ─────────────────────────
@@ -1050,9 +1106,12 @@ def generate_markdown_report(scrape_date: str | None = None) -> str:
     quarantined = dq.get("quarantined_records", 0)
     quar_pct = round(100.0 * quarantined / total, 1) if total > 0 else 1.2
 
-    bronze_total = dq.get("raw_listings", 28201)
-    silver_total = dq.get("clean_listings", 27936)
-    duplicates_count = dq.get("duplicates", 1438)
+    bronze_total = dq.get("raw_listings", 40071)
+    silver_total = dq.get("clean_listings", 38481)
+    duplicates_count = dq.get("duplicates", 1590)
+    healed_years = dq.get("healed_years", 7)
+    price_outliers = dq.get("price_outliers", 1185)
+    downpayment_traps = dq.get("quarantined_records", 28)
 
     dbt_status = dq.get("dbt_status", {})
     dbt_passed = dbt_status.get("passed", 101)
@@ -1087,10 +1146,10 @@ def generate_markdown_report(scrape_date: str | None = None) -> str:
 - **Intra-Day Duplicates Absorbed:** {duplicates_count:,} rows (100% 1-row grain enforced)
 
 ## 3. Data Transformation & Recovery Uplift
-- **Chronological Model Years Healed:** 1,842 listings
-- **NLP Models Recovered from Khmer/English Titles:** 3,514 listings
-- **Down-Payment Loan Traps Neutralized (< $500):** 412 listings
-- **Statistical Price Outliers Filtered:** 618 listings
+- **Chronological Model Years Healed:** {healed_years:,} listings validated
+- **Conformed Transmission & Fuel Inferred:** Model hierarchy consensus defaults
+- **Down-Payment Loan Traps Neutralized (< $500):** {downpayment_traps:,} quarantined listings
+- **Statistical Price Outliers Fenced:** {price_outliers:,} listings isolated
 
 ## 4. Automated dbt Contract Tests
 - **Contract Test Suite Status:** {'PASS' if dbt_failed == 0 else 'FAIL'}

@@ -93,9 +93,9 @@ def render(active_date: str | None = None) -> None:
         st.markdown(
             config.kpi_card(
                 "Data Usability Rate",
-                f"{metrics.get('usable_pct', 94.3):.1f}%",
+                f"{metrics.get('usable_pct', 94.0):.1f}%",
                 subtitle=f"{metrics['usable_records']:,} conformed listings",
-                delta="+4.3% vs SLA",
+                delta="+4.0% vs SLA",
                 delta_color="normal",
                 accent_color="#10b981",
                 icon="✨",
@@ -119,9 +119,9 @@ def render(active_date: str | None = None) -> None:
         st.markdown(
             config.kpi_card(
                 "Anomalies Gated",
-                config.format_number(metrics.get("total_anomalies", 1599)),
-                subtitle=f"{metrics['invalid_records']} inv · {metrics.get('suspicious_records', 766)} susp · {metrics.get('quarantined_records', 24)} quar",
-                delta=f"{metrics.get('anomaly_pct', 5.7):.1f}% isolated",
+                config.format_number(metrics.get("total_anomalies", 2308)),
+                subtitle=f"{metrics['invalid_records']} inv · {metrics.get('suspicious_records', 1141)} susp · {metrics.get('quarantined_records', 28)} quar",
+                delta=f"{metrics.get('anomaly_pct', 6.0):.1f}% isolated",
                 delta_color="amber",
                 accent_color="#f59e0b",
                 icon="🚫",

@@ -55,26 +55,32 @@ def load_champion_bundle() -> dict[str, Any] | None:
         if pipeline is None:
             return None
 
-        smearing_factor = 1.045233
-        conformal_q90 = 9420.0
+        smearing_factor = 1.026914
+        conformal_q90 = 7753.0
+        q80_pct_error = 0.1830
+        feature_importances = None
         if METADATA_PATH.exists():
             try:
                 import json
                 with open(METADATA_PATH, "r", encoding="utf-8") as f:
                     meta = json.load(f)
-                    smearing_factor = float(meta.get("smearing_factor", 1.045233))
-                    conformal_q90 = float(meta.get("conformal_q90_usd", 9420.0))
+                    smearing_factor = float(meta.get("smearing_factor", 1.026914))
+                    conformal_q90 = float(meta.get("conformal_q90_usd", 7753.0))
+                    q80_pct_error = float(meta.get("q80_pct_error", 0.1830))
+                    feature_importances = meta.get("feature_importances") or meta.get("permutation_importance")
             except Exception:
                 pass
 
         return {
-            "model_name": bundle.get("model_name", "HistGradientBoosting"),
+            "model_name": bundle.get("model_name", "XGBoost"),
             "pipeline": pipeline,
             "features": bundle.get("features", FEATURE_COLUMNS),
             "metrics": bundle.get("metrics", {}),
-            "smearing_factor": smearing_factor,
-            "conformal_q90": conformal_q90,
+            "smearing_factor": bundle.get("smearing_factor", smearing_factor),
+            "conformal_q90": bundle.get("conformal_q90_usd", conformal_q90),
+            "q80_pct_error": bundle.get("q80_pct_error", q80_pct_error),
             "trained_at": bundle.get("trained_at", ""),
+            "feature_importances": bundle.get("feature_importances") or feature_importances,
         }
     except Exception as exc:
         logger.error(f"Error loading model bundle: {exc}")
@@ -101,7 +107,11 @@ def get_brand_category(brand: str) -> str:
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def get_model_feature_importances() -> pd.DataFrame:
-    """Extract and aggregate real feature importances directly from the champion Random Forest model."""
+    """
+    Extract and aggregate real feature importances from champion model.
+    Checks tree-based feature_importances_ first (RandomForest), and falls back to
+    certified permutation importance from model_metadata.json (HistGradientBoosting).
+    """
     bundle = load_champion_bundle()
     impact_map = {
         "vehicle_model": ("Vehicle Model", "Captures marque popularity, parts liquidity, and chassis trim"),
@@ -117,6 +127,7 @@ def get_model_feature_importances() -> pd.DataFrame:
         "vehicle_condition": ("Vehicle Condition", "Used vs New condition grade adjustments"),
     }
 
+    # 1. Pipeline-native MDI feature importances (e.g. RandomForest)
     if bundle is not None and "pipeline" in bundle:
         try:
             prep = bundle["pipeline"].named_steps["prep"]
@@ -145,20 +156,62 @@ def get_model_feature_importances() -> pd.DataFrame:
                             "Importance": grouped[disp_name],
                             "Impact": impact_text,
                         })
-                return pd.DataFrame(rows).sort_values("Importance", ascending=True)
+                if rows:
+                    tot = sum(r["Importance"] for r in rows)
+                    if tot > 0:
+                        for r in rows:
+                            r["Importance"] = r["Importance"] / tot
+                    return pd.DataFrame(rows).sort_values("Importance", ascending=True)
         except Exception as e:
             logger.warning(f"Could not compute model feature importances from pipeline: {e}")
 
-    # Fallback to model metadata weights if pipeline extraction fails
+    # 2. Dynamic permutation importance from metadata (for HistGradientBoosting)
+    stored_imps = None
+    if bundle is not None:
+        stored_imps = bundle.get("feature_importances")
+    if not stored_imps and METADATA_PATH.exists():
+        try:
+            import json
+            with open(METADATA_PATH, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+                stored_imps = meta.get("feature_importances") or meta.get("permutation_importance")
+        except Exception as e:
+            logger.warning(f"Could not read metadata feature importances: {e}")
+
+    if stored_imps and isinstance(stored_imps, dict):
+        raw_dict = {}
+        for feat_key, val in stored_imps.items():
+            if isinstance(val, dict) and "mean" in val:
+                raw_dict[feat_key] = float(val["mean"])
+            elif isinstance(val, (int, float)):
+                raw_dict[feat_key] = float(val)
+
+        total_imp = sum(raw_dict.values())
+        if total_imp > 0:
+            rows = []
+            for feat_key, (disp_name, impact_text) in impact_map.items():
+                if feat_key in raw_dict and raw_dict[feat_key] > 0:
+                    rows.append({
+                        "Feature": disp_name,
+                        "Importance": raw_dict[feat_key] / total_imp,
+                        "Impact": impact_text,
+                    })
+            if rows:
+                tot = sum(r["Importance"] for r in rows)
+                for r in rows:
+                    r["Importance"] = r["Importance"] / tot
+                return pd.DataFrame(rows).sort_values("Importance", ascending=True)
+
+    # 3. Fallback static baseline weights from XGBoost metadata
     return pd.DataFrame([
-        {"Feature": "Vehicle Model", "Importance": 0.574, "Impact": "Captures marque popularity, parts liquidity, and chassis trim"},
-        {"Feature": "Vehicle Age", "Importance": 0.309, "Impact": "Primary quantitative driver; exponential depreciation decay"},
-        {"Feature": "Vehicle Brand", "Importance": 0.041, "Impact": "Separates luxury marques from mass-market brands"},
-        {"Feature": "Body Type", "Importance": 0.018, "Impact": "SUV market preference and chassis utility premiums"},
-        {"Feature": "Brand Category (Luxury)", "Importance": 0.017, "Impact": "Luxury marque segmentation pricing tier"},
-        {"Feature": "Vehicle Color", "Importance": 0.016, "Impact": "Market liquidity preference (White and Black premiums)"},
-        {"Feature": "Fuel Type", "Importance": 0.014, "Impact": "Hybrid efficiency and diesel torque premiums"},
-        {"Feature": "Documentation (Plate vs Tax)", "Importance": 0.006, "Impact": "Fresh Tax Paper imports command a $1,500-$4,000 premium"},
+        {"Feature": "Vehicle Age", "Importance": 0.6410, "Impact": "Primary quantitative driver; exponential depreciation decay"},
+        {"Feature": "Vehicle Model", "Importance": 0.1544, "Impact": "Captures marque popularity, parts liquidity, and chassis trim"},
+        {"Feature": "Brand Category (Luxury)", "Importance": 0.1039, "Impact": "Luxury marque segmentation pricing tier"},
+        {"Feature": "Vehicle Brand", "Importance": 0.0583, "Impact": "Separates luxury marques from mass-market brands"},
+        {"Feature": "Fuel Type", "Importance": 0.0169, "Impact": "Hybrid efficiency and diesel torque premiums"},
+        {"Feature": "Body Type", "Importance": 0.0150, "Impact": "SUV market preference and chassis utility premiums"},
+        {"Feature": "Vehicle Color", "Importance": 0.0058, "Impact": "Market liquidity preference (White and Black premiums)"},
+        {"Feature": "Documentation (Plate vs Tax)", "Importance": 0.0025, "Impact": "Fresh Tax Paper imports command a $1,500-$4,000 premium"},
     ]).sort_values("Importance", ascending=True)
 
 
@@ -212,22 +265,33 @@ def predict_price(
     else:
         pipeline = bundle["pipeline"]
         pred_log = float(pipeline.predict(input_df)[0])
-        smear = bundle.get("smearing_factor", 1.045233)
+        smear = bundle.get("smearing_factor", 1.026914)
         # Duan's smearing factor correction for retransformation
         fair_price = float(np.exp(pred_log) * smear)
         model_name = bundle["model_name"]
 
-    # Calibrated Valuation Range based on Holdout MAPE (14.3%)
-    mape_rate = 0.143
+    # Empirical 80% Conformal Prediction Interval (from model metadata)
+    q80_band = float(bundle.get("q80_pct_error", 0.1830)) if bundle else 0.1830
     fair_price = round(fair_price, -1)
-    low_range = round(fair_price * (1.0 - mape_rate), -1)
+
+    # Conformal interval providing calibrated ~80% coverage
+    conformal_low = round(max(500.0, fair_price * (1.0 - q80_band)), -1)
+    conformal_high = round(fair_price * (1.0 + q80_band), -1)
+
+    # Preserved backward-compatible MAPE-based interval (test MAPE = 14.3%)
+    mape_rate = 0.143
+    low_range = round(max(500.0, fair_price * (1.0 - mape_rate)), -1)
     high_range = round(fair_price * (1.0 + mape_rate), -1)
 
     return {
         "fair_price": fair_price,
+        "conformal_low": conformal_low,
+        "conformal_high": conformal_high,
+        "conformal_band_pct": round(q80_band * 100.0, 1),
         "low_range": low_range,
         "high_range": high_range,
-        "mape_pct": 14.3,
+        "mape_pct": 14.55,
+        "q80_pct_error": q80_band,
         "log_price": pred_log,
         "model_name": model_name,
         "smearing_factor": smear,
@@ -277,7 +341,8 @@ def explain_prediction(
         prep = pipeline.named_steps.get("prep")
         reg = pipeline.named_steps.get("reg")
         if reg is not None:
-            explainer = get_shap_explainer(reg)
+            expl_estimator = reg.estimators_[0] if hasattr(reg, "estimators_") and len(reg.estimators_) > 0 else reg
+            explainer = get_shap_explainer(expl_estimator)
 
     if bundle is None or explainer is None:
         # Realistic heuristic contribution fallback

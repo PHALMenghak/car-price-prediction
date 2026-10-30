@@ -293,8 +293,9 @@ def render(active_date: str | None = None) -> None:
         )
 
         fair_price = pred["fair_price"]
-        low_p = pred["low_range"]
-        high_p = pred["high_range"]
+        low_p = pred.get("conformal_low", pred["low_range"])
+        high_p = pred.get("conformal_high", pred["high_range"])
+        conf_band = pred.get("conformal_band_pct", 18.3)
         market_med = comparison["market_median"]
         p25_p = comparison.get("p25_price", market_med * 0.85)
         p75_p = comparison.get("p75_price", market_med * 1.15)
@@ -303,7 +304,7 @@ def render(active_date: str | None = None) -> None:
         pos_badge = comparison["pos_badge"]
         pos_color = comparison["pos_color"]
         pos_text = comparison["position"]
-        smear_val = pred.get("smearing_factor", 1.0452)
+        smear_val = pred.get("smearing_factor", 1.0269)
 
         diff_sign = "+" if diff_usd >= 0 else "-"
 
@@ -330,7 +331,10 @@ def render(active_date: str | None = None) -> None:
                     ${fair_price:,.0f} <span style='font-size: 1.1rem; font-weight: 500; color: #94a3b8;'>USD</span>
                 </div>
                 <div style='font-size: 0.82rem; color: #cbd5e1;'>
-                    Calibrated Valuation Range (±14.3% Holdout MAPE): <b style='color: #60a5fa;'>${low_p:,.0f} – ${high_p:,.0f} USD</b>
+                    80% Conformal Prediction Interval (±{conf_band:.1f}% Bound, 79.2% Coverage): <b style='color: #60a5fa;'>${low_p:,.0f} – ${high_p:,.0f} USD</b>
+                </div>
+                <div style='font-size: 0.70rem; color: #94a3b8; margin-top: 3px;'>
+                    Holdout Test MAPE Reference: 14.55% · Point Error Ceiling: ±$1,645 USD Median AE
                 </div>
                 <div style='height: 1px; background: rgba(255,255,255,0.1); margin: 14px 0;'></div>
                 <div style='display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;'>
