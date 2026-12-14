@@ -42,8 +42,9 @@ def test_predict_price_lexus_rx():
         has_full_option=1,
     )
     assert 20000 <= res["fair_price"] <= 85000
-    assert res["low_range"] == round(res["fair_price"] * (1.0 - 0.143), -1)
-    assert res["high_range"] == round(res["fair_price"] * (1.0 + 0.143), -1)
+    calibration = prediction_service.load_champion_bundle()["conformal_q90_usd"]
+    assert res["low_range"] == pytest.approx(max(0, res["fair_price"] - calibration))
+    assert res["high_range"] == pytest.approx(res["fair_price"] + calibration)
 
 
 def test_explain_prediction_shap():
@@ -62,7 +63,8 @@ def test_explain_prediction_shap():
     assert len(xai["contributions"]) > 0
     for item in xai["contributions"]:
         assert "feature" in item
-        assert "impact_usd" in item
+        # SHAP is additive in the trained log target, not in USD.
+        assert "log_delta" in item
 
 
 def test_compare_to_market():

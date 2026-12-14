@@ -1,9 +1,81 @@
 {
   "champion_model": "HistGradientBoosting",
-  "holdout_r2": 0.918007,
-  "holdout_mape_pct": 14.7158,
-  "holdout_median_ae_usd": 1697.95,
-  "inference_latency_ms": 0.010131,
-  "model_artifact_path": "..\\models\\champion_model.joblib",
-  "evaluated_at": "2026-10-01T16:36:19.738248"
+  "holdout_r2": 0.912616,
+  "holdout_rmse_log": 0.2341,
+  "holdout_mape_pct": 15.7066,
+  "holdout_mae_usd": 5733.58,
+  "holdout_median_ae_usd": 1795.23,
+  "holdout_within_15pct": 67.03,
+  "holdout_within_20pct": 77.9,
+  "inference_latency_ms": 0.013447,
+  "model_artifact_path": "D:\\ITC3_AMS_2025\\I4_AMS_S2\\Y4_Internship\\Car_price_prediction\\models\\champion_model.joblib",
+  "evaluated_at": "2026-10-30T10:52:01.188210+00:00",
+  "selection_metric": "validation partition R\u00b2 (log)",
+  "validation_leaderboard": [
+    {
+      "Model Architecture": "HistGradientBoosting",
+      "R\u00b2 (log)": 0.9167424268292583,
+      "RMSE (log)": 0.21926739065939865,
+      "MAE ($)": 4239.190181305393,
+      "Median AE ($)": 1566.119527330724,
+      "RMSE ($)": 15085.760269687302,
+      "MAPE (%)": 14.934023500404,
+      "Within \u00b115% (%)": 70.80024434941967,
+      "Within \u00b120% (%)": 79.71899816737935,
+      "Fit Time (s)": 0.45799500000066473,
+      "Batch time (ms/row)": 0.010069395235403842
+    },
+    {
+      "Model Architecture": "Random Forest",
+      "R\u00b2 (log)": 0.9131332366046317,
+      "RMSE (log)": 0.22396955890388054,
+      "MAE ($)": 4143.24302431422,
+      "Median AE ($)": 1325.0235953163428,
+      "RMSE ($)": 16130.990474743297,
+      "MAPE (%)": 14.300692012077013,
+      "Within \u00b115% (%)": 75.38179596823457,
+      "Within \u00b120% (%)": 82.71227855833843,
+      "Fit Time (s)": 0.2576335999983712,
+      "Batch time (ms/row)": 0.023098045205947028
+    },
+    {
+      "Model Architecture": "XGBoost",
+      "R\u00b2 (log)": 0.9128338376364712,
+      "RMSE (log)": 0.22435519877225665,
+      "MAE ($)": 4256.06958615405,
+      "Median AE ($)": 1504.123046875,
+      "RMSE ($)": 15415.72960462527,
+      "MAPE (%)": 14.981899194688497,
+      "Within \u00b115% (%)": 71.0445937690898,
+      "Within \u00b120% (%)": 79.65791081246182,
+      "Fit Time (s)": 0.19194160000188276,
+      "Batch time (ms/row)": 0.008339095908295643
+    },
+    {
+      "Model Architecture": "CatBoost",
+      "R\u00b2 (log)": 0.8972133935408669,
+      "RMSE (log)": 0.24362981672111325,
+      "MAE ($)": 4847.046361484835,
+      "Median AE ($)": 1938.726654611859,
+      "RMSE ($)": 14969.806295346873,
+      "MAPE (%)": 17.424159941602134,
+      "Within \u00b115% (%)": 62.12583995113011,
+      "Within \u00b120% (%)": 72.44960293219303,
+      "Fit Time (s)": 0.3616164999984903,
+      "Batch time (ms/row)": 0.005723518630929625
+    },
+    {
+      "Model Architecture": "Linear (Ridge)",
+      "R\u00b2 (log)": 0.8109912255915739,
+      "RMSE (log)": 0.33037194301477624,
+      "MAE ($)": 6740.460311944866,
+      "Median AE ($)": 3301.4951517938607,
+      "RMSE ($)": 18242.713891291245,
+      "MAPE (%)": 26.14081816836157,
+      "Within \u00b115% (%)": 40.13439218081857,
+      "Within \u00b120% (%)": 52.04642638973732,
+      "Fit Time (s)": 0.08559750000131316,
+      "Batch time (ms/row)": 0.00547910812294518
+    }
+  ]
 }

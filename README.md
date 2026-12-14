@@ -238,6 +238,18 @@ uv run streamlit run dashboard/app.py
 
 The application opens in your browser at `http://localhost:8501`.
 
+The dashboard now contains exactly five integrated pages: **Executive Overview**,
+**Data Operations**, **Market Intelligence**, **Vehicle Valuation & Prediction**,
+and **Model Performance & Insights**. Shared filters, real artifact-backed
+metrics, and saved-pipeline inference keep market analysis and valuation aligned.
+Dashboard interactions do not scrape, run dbt, or retrain models.
+
+See [the dashboard setup and validation guide](docs/DASHBOARD.md) for data paths,
+filter semantics, evaluation provenance, failure handling, and test commands.
+The repository's historical statistics above are not live dashboard counts;
+the app reads the current local artifacts and flags the observed data/model
+version mismatch in its evaluation page.
+
 ---
 
 ## 🛡️ Core Technical Highlights

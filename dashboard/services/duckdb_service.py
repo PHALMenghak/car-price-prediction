@@ -515,87 +515,9 @@ def get_regional_price_distribution(top_n: int = 8, active_date: str | None = No
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def get_holdout_evaluation_data() -> dict[str, Any]:
-    """
-    Evaluate the cached champion model on the real chronological holdout test split
-    from fct_cars_ml_features.parquet. Eliminates synthetic random numbers.
-    """
-    import numpy as np
-    from sklearn.metrics import r2_score, mean_absolute_error, mean_absolute_percentage_error
-    from dashboard.services.prediction_service import load_champion_bundle
-
-    bundle = load_champion_bundle()
-    if bundle is None or not GOLD_ML_PATH.exists():
-        # Fallback to simulated evaluation if files not present
-        np.random.seed(42)
-        n = 600
-        y_true = np.clip(np.random.lognormal(mean=9.8, sigma=0.65, size=n), 5000, 160000)
-        noise = np.random.normal(loc=0.0, scale=0.15, size=n)
-        y_pred_log = np.log(y_true) + noise
-        y_pred = np.exp(y_pred_log)
-        df_res = pd.DataFrame({
-            "actual_price": y_true,
-            "predicted_price": y_pred,
-            "residual_log": np.log(y_true) - y_pred_log,
-            "vehicle_brand": "Toyota",
-            "vehicle_model": "Prius",
-            "vehicle_year": 2010,
-        })
-        return {
-            "df": df_res,
-            "r2_log": 0.9169,
-            "mae_usd": 5251.0,
-            "median_ae_usd": 1645.0,
-            "mape_pct": 14.55,
-            "within_15pct": 72.2,
-            "test_count": 1594,
-            "is_real": False,
-        }
-
-    con = get_duckdb_connection()
-    path_str = str(GOLD_ML_PATH).replace("\\", "/")
-    test_df = con.execute(f"SELECT * FROM read_parquet('{path_str}') WHERE split_group = 'test'").df()
-
-    if test_df.empty:
-        test_df = con.execute(f"SELECT * FROM read_parquet('{path_str}') LIMIT 600").df()
-
-    pipeline = bundle["pipeline"]
-    features = bundle["features"]
-    smear = bundle.get("smearing_factor", 1.026914)
-
-    X_test = test_df[features]
-    y_true_usd = test_df["price"].values
-    y_true_log = test_df["log_price"].values
-
-    y_pred_log = pipeline.predict(X_test)
-    y_pred_usd = np.exp(y_pred_log) * smear
-
-    residuals_log = y_true_log - y_pred_log
-    r2_log = float(r2_score(y_true_log, y_pred_log))
-    mae_usd = float(mean_absolute_error(y_true_usd, y_pred_usd))
-    median_ae_usd = float(np.median(np.abs(y_true_usd - y_pred_usd)))
-    mape_pct = float(mean_absolute_percentage_error(y_true_usd, y_pred_usd) * 100.0)
-    within_15 = float((np.abs(y_true_usd - y_pred_usd) / y_true_usd <= 0.15).mean() * 100.0)
-
-    eval_df = pd.DataFrame({
-        "actual_price": y_true_usd,
-        "predicted_price": y_pred_usd,
-        "residual_log": residuals_log,
-        "vehicle_brand": test_df["vehicle_brand"],
-        "vehicle_model": test_df["vehicle_model"],
-        "vehicle_year": pd.Timestamp.now().year - test_df["vehicle_age"],
-    })
-
-    return {
-        "df": eval_df,
-        "r2_log": r2_log,
-        "mae_usd": mae_usd,
-        "median_ae_usd": median_ae_usd,
-        "mape_pct": mape_pct,
-        "within_15pct": within_15,
-        "test_count": len(eval_df),
-        "is_real": True,
-    }
-
+    """Compatibility entry point: real current-partition diagnostics, never synthetic."""
+    from dashboard.services.evaluation_service import current_diagnostics
+    return current_diagnostics()
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def get_correlation_matrix() -> pd.DataFrame:
@@ -670,165 +592,44 @@ def get_target_leakage_audit() -> pd.DataFrame:
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_data_quality_metrics() -> dict[str, Any]:
-    """Retrieve data pipeline metrics, missingness, and live dbt test status."""
-    bronze_count = 0
-    clean_count = 0
-    duplicates_count = 0
-    invalid_count = 0
-    quarantined_count = 0
-    suspicious_count = 0
-    usable_count = 0
-    latest_batch_size = 1326
-    critical_conformance_pct = 99.3
-    missing_mileage_pct = 93.7
-    missing_engine_pct = 92.2
-    missing_fuel_pct = 0.4
-    missing_trans_pct = 0.0
-    missing_year_pct = 0.1
-    missing_price_pct = 0.0
-    missing_model_pct = 2.8
-    missing_variant_pct = 34.0
-    dbt_passed = 101
-    dbt_total = 101
-    last_update = "2026-09-22"
-    manifest_timestamp = ""
-    freshness_pill = "🟢 SLA Active"
-    freshness_status = "🟢 Healthy"
-    freshness_observed = "2026-09-22 batch"
-
-    if MANIFEST_PATH.exists():
-        try:
-            with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
-                manifest = json.load(f)
-                latest_batch_size = manifest.get("batch_total", 1326)
-                manifest_timestamp = manifest.get("timestamp", "")
-                if manifest_timestamp:
-                    last_update = manifest_timestamp[:10]
-                    try:
-                        ts = datetime.fromisoformat(manifest_timestamp.replace("Z", "+00:00"))
-                        now_utc = datetime.now(timezone.utc)
-                        elapsed_hours = (now_utc - ts).total_seconds() / 3600.0
-                        if elapsed_hours <= 24.0:
-                            freshness_pill = "🟢 SLA Active"
-                            freshness_status = f"🟢 Compliant (< 24h)"
-                            freshness_observed = f"{int(elapsed_hours)}h ago ({last_update})"
-                        else:
-                            elapsed_days = int(elapsed_hours // 24)
-                            freshness_pill = f"🟡 Paused ({elapsed_days}d)"
-                            freshness_status = f"🟡 Ingestion Paused ({elapsed_days}d ago)"
-                            freshness_observed = f"{elapsed_days}d ago ({last_update})"
-                    except Exception:
-                        freshness_pill = "🟢 SLA Active"
-                        freshness_status = f"🟢 Healthy ({last_update})"
-                        freshness_observed = f"{last_update} batch"
-        except Exception:
-            pass
-
-    con = get_duckdb_connection()
-    bronze_glob_str = str(ROOT_DIR / "data" / "bronze" / "cars_*.parquet").replace("\\", "/")
-    try:
-        bronze_count = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{bronze_glob_str}')").fetchone()[0])
-    except Exception:
-        bronze_count = 28201
-
-    if DBT_RESULTS_PATH.exists():
-        try:
-            with open(DBT_RESULTS_PATH, "r", encoding="utf-8") as f:
-                dbt_data = json.load(f)
-                res = dbt_data.get("results", [])
-                dbt_total = len(res)
-                dbt_passed = sum(1 for r in res if r.get("status") == "pass")
-        except Exception:
-            pass
-
-    if SILVER_CARS_PATH.exists():
-        try:
-            path_str = str(SILVER_CARS_PATH).replace("\\", "/")
-            stats = con.execute(f"""
-                SELECT
-                    COUNT(*) AS clean_listings,
-                    COUNT(*) FILTER (WHERE data_quality_status = 'VALID') AS valid_records,
-                    COUNT(*) FILTER (WHERE data_quality_status IN ('VALID', 'WARNING')) AS usable_records,
-                    COUNT(*) FILTER (WHERE data_quality_status = 'INVALID') AS invalid_records,
-                    COUNT(*) FILTER (WHERE data_quality_status = 'QUARANTINED') AS quarantined_records,
-                    COUNT(*) FILTER (WHERE data_quality_status = 'SUSPICIOUS') AS suspicious_records,
-                    COUNT(*) FILTER (WHERE is_spam = 1 OR is_down_payment = 1) AS spam_downpayment,
-                    ROUND(COUNT(*) FILTER (WHERE price > 0 AND vehicle_year IS NOT NULL AND vehicle_brand IS NOT NULL AND province IS NOT NULL) * 100.0 / COUNT(*), 1) AS critical_conformance_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_mileage_km IS NULL OR vehicle_mileage_km = 0) * 100.0 / COUNT(*), 1) AS missing_mileage_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_engine_cc IS NULL OR vehicle_engine_cc = 0) * 100.0 / COUNT(*), 1) AS missing_engine_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_fuel_type IS NULL OR vehicle_fuel_type = '') * 100.0 / COUNT(*), 1) AS missing_fuel_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_transmission IS NULL OR vehicle_transmission = '') * 100.0 / COUNT(*), 1) AS missing_trans_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_year IS NULL) * 100.0 / COUNT(*), 1) AS missing_year_pct,
-                    ROUND(COUNT(*) FILTER (WHERE price IS NULL OR price = 0) * 100.0 / COUNT(*), 1) AS missing_price_pct,
-                    ROUND(COUNT(*) FILTER (WHERE vehicle_model IS NULL OR vehicle_model = '') * 100.0 / COUNT(*), 1) AS missing_model_pct,
-                    SUM(COALESCE(is_year_healed, 0)) AS healed_years,
-                    SUM(COALESCE(is_price_outlier, 0)) AS price_outliers
-                FROM read_parquet('{path_str}')
-            """).df().iloc[0].to_dict()
-
-            clean_count = int(stats["clean_listings"])
-            valid_count = int(stats.get("valid_records", 0))
-            usable_count = int(stats["usable_records"])
-            invalid_count = int(stats["invalid_records"])
-            quarantined_count = int(stats["quarantined_records"])
-            suspicious_count = int(stats["suspicious_records"])
-            critical_conformance_pct = float(stats["critical_conformance_pct"])
-            missing_mileage_pct = float(stats["missing_mileage_pct"])
-            missing_engine_pct = float(stats["missing_engine_pct"])
-            missing_fuel_pct = float(stats["missing_fuel_pct"])
-            missing_trans_pct = float(stats["missing_trans_pct"])
-            missing_year_pct = float(stats["missing_year_pct"])
-            missing_price_pct = float(stats["missing_price_pct"])
-            missing_model_pct = float(stats["missing_model_pct"])
-            healed_years_count = int(stats.get("healed_years", 7))
-            price_outliers_count = int(stats.get("price_outliers", 1185))
-            duplicates_count = max(0, bronze_count - clean_count)
-        except Exception as e:
-            logger.warning(f"Could not compute silver quality stats: {e}")
-            healed_years_count = 7
-            price_outliers_count = 1185
-
-    total_anomalies = invalid_count + quarantined_count + suspicious_count
-    usable_pct = round(100.0 * usable_count / clean_count, 1) if clean_count > 0 else 94.0
-    valid_pct = round(100.0 * valid_count / clean_count, 1) if clean_count > 0 else 84.2
-    dhi_score = round(100.0 * usable_count / clean_count, 2) if clean_count > 0 else 94.0
-    anomaly_pct = round(100.0 * total_anomalies / clean_count, 1) if clean_count > 0 else 6.0
-
-    return {
-        "raw_listings": bronze_count if bronze_count > 0 else 40071,
-        "clean_listings": clean_count if clean_count > 0 else 38481,
-        "usable_records": usable_count if usable_count > 0 else 36173,
-        "valid_records": valid_count if valid_count > 0 else 32393,
-        "valid_pct": valid_pct,
-        "dhi_score": dhi_score,
-        "usable_pct": usable_pct,
-        "critical_conformance_pct": critical_conformance_pct,
-        "latest_batch_size": latest_batch_size,
-        "duplicates": duplicates_count if duplicates_count > 0 else 1590,
-        "invalid_records": invalid_count if invalid_count > 0 else 1139,
-        "quarantined_records": quarantined_count if quarantined_count > 0 else 28,
-        "suspicious_records": suspicious_count if suspicious_count > 0 else 1141,
-        "total_anomalies": total_anomalies if total_anomalies > 0 else 2308,
-        "healed_years": healed_years_count,
-        "price_outliers": price_outliers_count,
-        "anomaly_pct": anomaly_pct,
-        "missing_price_pct": missing_price_pct,
-        "missing_mileage_pct": missing_mileage_pct,
-        "missing_engine_pct": missing_engine_pct,
-        "missing_fuel_pct": missing_fuel_pct,
-        "missing_trans_pct": missing_trans_pct,
-        "missing_year_pct": missing_year_pct,
-        "missing_model_pct": missing_model_pct,
-        "missing_variant_pct": missing_variant_pct,
-        "dbt_passed": dbt_passed,
-        "dbt_total": dbt_total,
-        "last_update": last_update,
-        "manifest_timestamp": manifest_timestamp,
-        "freshness_pill": freshness_pill,
-        "freshness_status": freshness_status,
-        "freshness_observed": freshness_observed,
+    """Compatibility metrics derived only from persisted data and run artifacts."""
+    from dashboard.services import analytics_service as data
+    evidence = data.operations()
+    frame = data.read_frame(SILVER_CARS_PATH)
+    if frame.empty:
+        raise ValueError("Silver observations unavailable; quality metrics cannot be calculated.")
+    manifest, runs, batches = evidence["manifest"], evidence["runs"], evidence["batches"]
+    counts = frame.data_quality_status.value_counts()
+    total = len(frame)
+    usable = int(counts.get("VALID", 0) + counts.get("WARNING", 0))
+    valid = int(counts.get("VALID", 0))
+    tests = runs[runs.Node.str.startswith("test.", na=False)] if not runs.empty else runs
+    passed = int(tests.Status.eq("pass").sum()) if not tests.empty else 0
+    failed = int(tests.Status.isin(["fail", "error"]).sum()) if not tests.empty else 0
+    latest, hours = data.freshness(frame)
+    missing, duplicates = data.quality(frame)
+    missing_map = missing.set_index("Field")["Missing (%)"].to_dict()
+    critical = frame.price.gt(0) & frame[["vehicle_year", "vehicle_brand", "province"]].notna().all(axis=1)
+    metrics = {
+        "raw_listings": int(batches.Rows.sum()) if not batches.empty else 0,
+        "clean_listings": total, "usable_records": usable, "valid_records": valid,
+        "usable_pct": 100 * usable / total, "valid_pct": 100 * valid / total,
+        "dhi_score": 100 * usable / total, "critical_conformance_pct": 100 * critical.mean(),
+        "latest_batch_size": manifest.get("batch_total", 0), "duplicates": duplicates,
+        "total_anomalies": total - usable, "anomaly_pct": 100 * (total - usable) / total,
+        "healed_years": int(frame.is_year_healed.fillna(0).sum()),
+        "price_outliers": int(frame.is_price_outlier.fillna(0).sum()),
+        "dbt_passed": passed, "dbt_total": len(tests),
+        "dbt_status": {"available": not tests.empty, "passed": passed, "total": len(tests), "failed": failed},
+        "last_update": latest, "manifest_timestamp": manifest.get("timestamp", ""),
+        "freshness_status": "Unknown" if hours is None else ("Stale" if hours > 24 else "Fresh"),
+        "freshness_observed": latest, "freshness_pill": "Unknown" if hours is None else f"{hours:.1f} hours old",
     }
-
+    for name in ("invalid", "quarantined", "suspicious"):
+        metrics[f"{name}_records"] = int(counts.get(name.upper(), 0))
+    for name, field in {"price": "price", "mileage": "vehicle_mileage_km", "engine": "vehicle_engine_cc", "fuel": "vehicle_fuel_type", "trans": "vehicle_transmission", "year": "vehicle_year", "model": "vehicle_model"}.items():
+        metrics[f"missing_{name}_pct"] = missing_map.get(field)
+    return metrics
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_dq_status_breakdown() -> pd.DataFrame:
@@ -1092,70 +893,15 @@ def load_available_dates() -> list[str]:
 
 @st.cache_data(ttl=1200, show_spinner=False)
 def generate_markdown_report(scrape_date: str | None = None) -> str:
-    """Generates a structured executive markdown audit report for the active snapshot."""
-    dq = get_data_quality_metrics()
-
-    dhi = dq.get("dhi_score", 97.2)
-    total = dq.get("clean_listings", 0)
-    usable = dq.get("usable_records", 0)
-    usable_pct = dq.get("usable_pct", 94.3)
-    valid = dq.get("valid_records", 0)
-    valid_pct = dq.get("valid_pct", 88.5)
-    suspicious = dq.get("suspicious_records", 0)
-    susp_pct = round(100.0 * suspicious / total, 1) if total > 0 else 4.5
-    quarantined = dq.get("quarantined_records", 0)
-    quar_pct = round(100.0 * quarantined / total, 1) if total > 0 else 1.2
-
-    bronze_total = dq.get("raw_listings", 40071)
-    silver_total = dq.get("clean_listings", 38481)
-    duplicates_count = dq.get("duplicates", 1590)
-    healed_years = dq.get("healed_years", 7)
-    price_outliers = dq.get("price_outliers", 1185)
-    downpayment_traps = dq.get("quarantined_records", 28)
-
-    dbt_status = dq.get("dbt_status", {})
-    dbt_passed = dbt_status.get("passed", 101)
-    dbt_total = dbt_status.get("total", 101)
-    dbt_failed = dbt_status.get("failed", 0)
-    pass_rate = round(100.0 * dbt_passed / dbt_total, 1) if dbt_total > 0 else 100.0
-    elapsed = dbt_status.get("elapsed_seconds", 1.45)
-
-    date_label = scrape_date or dq.get("last_update", "Latest")
-    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-
-    report = f"""# Executive Data Quality & Pipeline Observability Audit Report
-**Source Platform:** Khmer24 Automotive Marketplace  
-**Observation Snapshot:** `{date_label}`  
-**Architecture:** Daily Scraper (Bronze) -> dbt-DuckDB Conformance (Silver) -> Analytics Marts (Gold)  
-**Report Generated (UTC):** `{now_utc}`  
-**Governance Standard:** 5-Tier Medallion Quality Classification  
-
----
-
-## 1. Executive Summary & Quality Health
-- **Data Health Index (DHI):** **{dhi:.2f}%** (Target: ≥ 95.0%)
-- **Active Marketplace Inventory:** **{total:,}** records
-- **Analysis-Ready (Valid + Warning):** **{usable:,}** ({usable_pct}%) — full integrity; optional fields (e.g. mileage) missing
-- **Strictly Complete (Valid):** **{valid:,}** ({valid_pct}%)
-- **Suspicious / Price Outliers:** **{suspicious:,}** ({susp_pct}%)
-- **Quarantined (Excluded from Marts):** **{quarantined:,}** ({quar_pct}%)
-
-## 2. Medallion Pipeline Throughput & Deduplication
-- **Cumulative Bronze Ingested:** {bronze_total:,} records
-- **Conformed Silver Snapshots (Cumulative):** {silver_total:,} records
-- **Intra-Day Duplicates Absorbed:** {duplicates_count:,} rows (100% 1-row grain enforced)
-
-## 3. Data Transformation & Recovery Uplift
-- **Chronological Model Years Healed:** {healed_years:,} listings validated
-- **Conformed Transmission & Fuel Inferred:** Model hierarchy consensus defaults
-- **Down-Payment Loan Traps Neutralized (< $500):** {downpayment_traps:,} quarantined listings
-- **Statistical Price Outliers Fenced:** {price_outliers:,} listings isolated
-
-## 4. Automated dbt Contract Tests
-- **Contract Test Suite Status:** {'PASS' if dbt_failed == 0 else 'FAIL'}
-- **Tests Passing:** {dbt_passed} / {dbt_total} ({pass_rate}%)
-- **Execution Elapsed:** {elapsed}s
-"""
-    return report.strip()
-
+    """Compatibility export with observed evidence, without fabricated defaults."""
+    metrics = get_data_quality_metrics()
+    status = metrics["dbt_status"]
+    return (
+        "# Data Quality Audit\n\n"
+        f"Scope: all retained observations (requested date: {scrape_date or 'all'})\n\n"
+        f"Data Health Index (usable share): {metrics['dhi_score']:.2f}%\n\n"
+        f"Analysis-Ready records: {metrics['usable_records']:,}\n\n"
+        f"Automated dbt Contract Tests: {status['passed']}/{status['total']} recorded passes\n\n"
+        f"Validation evidence available: {status['available']}\n"
+    )
 
